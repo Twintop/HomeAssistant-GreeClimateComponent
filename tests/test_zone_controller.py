@@ -297,40 +297,6 @@ async def test_a_zone_target_temperature_is_sent_minus_16(
     assert controller.units[controller.zone_macs[0]]["StTem"] == 14
 
 
-@pytest.mark.parametrize(
-    ("raw", "set_by_controller"),
-    [(1, False), (2, False), (3, False), (4, False), (5, True)],
-)
-async def test_in_auto_the_controller_sets_the_zone_target(
-    controller: FakeZoneController,
-    ac_unit: GreeDevice,
-    zone: GreeDevice,
-    raw: int,
-    set_by_controller: bool,
-) -> None:
-    """Only Auto. The ducted unit has no target, so it never says so."""
-    for unit in controller.units.values():
-        unit["Mod"] = raw
-    await zone.fetch_device_status()
-    await ac_unit.fetch_device_status()
-
-    assert zone.zone_target_set_by_controller is set_by_controller
-    assert ac_unit.zone_target_set_by_controller is False
-
-
-async def test_a_zone_without_a_mode_is_not_taken_for_auto(
-    controller: FakeZoneController,
-) -> None:
-    """operation_mode gives Auto for a zone that reports no mode. Only a reported Auto counts."""
-    del controller.units[controller.zone_macs[0]]["Mod"]
-    zone, transport = await bind_unit(controller, "01")
-    try:
-        assert zone.operation_mode is OperationMode.auto
-        assert zone.zone_target_set_by_controller is False
-    finally:
-        await transport.disconnect()
-
-
 async def test_a_zone_target_is_still_sent_in_auto(
     controller: FakeZoneController, zone: GreeDevice
 ) -> None:

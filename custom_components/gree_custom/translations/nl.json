@@ -413,6 +413,9 @@
         "turbo_availability": {
             "message": "De turbomodus is alleen beschikbaar in de modi Koelen en Verwarmen."
         },
+        "auto_target_temperature": {
+            "message": "In de modus Automatisch gebruikt het apparaat zijn eigen doeltemperatuur. Kies een andere modus om er een in te stellen."
+        },
         "entity_unavailable": {
             "message": "De entiteit is niet beschikbaar."
         },

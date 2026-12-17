@@ -413,6 +413,9 @@
         "turbo_availability": {
             "message": "Turbo mode is only available in Cool and Heat modes."
         },
+        "auto_target_temperature": {
+            "message": "In Auto mode the unit uses its own target temperature. Switch to another mode to set one."
+        },
         "entity_unavailable": {
             "message": "The entity is unavailable."
         },

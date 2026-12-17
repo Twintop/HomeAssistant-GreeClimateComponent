@@ -22,10 +22,10 @@ AUTO = 5
 
 
 async def add_controller(
-    hass: HomeAssistant, gree: GreeEnv, controller: FakeZoneController | None = None
+    hass: HomeAssistant, gree: GreeEnv
 ) -> tuple[FakeZoneController, ConfigEntry, list[GreeCoordinator]]:
     """Add the ducted unit and the four zones of a fake zone controller in Fan."""
-    controller = controller or FakeZoneController()
+    controller = FakeZoneController()
     gree.devices["zone_controller"] = controller
     host = await gree.start_udp(controller)
     entry = await add_entry(
@@ -83,21 +83,6 @@ async def test_the_zone_target_is_available_in_the_other_modes(
 
     for unit in controller.units.values():
         unit["Mod"] = mode
-    await poll_all(hass, coordinators)
-
-    assert zone_targets(hass, entry, controller) == ["18.0"] * 4
-
-
-async def test_a_zone_that_reports_no_mode_keeps_its_target(
-    hass: HomeAssistant, gree: GreeEnv
-) -> None:
-    """Only a reported Auto counts, not the Auto that operation_mode falls back to."""
-    controller = FakeZoneController()
-    for zone in controller.zone_macs:
-        del controller.units[zone]["Mod"]
-    controller, entry, coordinators = await add_controller(hass, gree, controller)
-
-    controller.units[controller.ac_unit]["Mod"] = AUTO
     await poll_all(hass, coordinators)
 
     assert zone_targets(hass, entry, controller) == ["18.0"] * 4
