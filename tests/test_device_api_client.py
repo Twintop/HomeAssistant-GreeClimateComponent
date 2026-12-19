@@ -26,6 +26,7 @@ from aiogree.api import (
 )
 from aiogree.cipher import EncryptionVersion
 from aiogree.const import (
+    MAX_STATUS_PROPS,
     MIN_PACK_PROPS,
     STATUS_CANARY_PROP,
     STATUS_CANARY_PROP_MAX_REQUESTS,
@@ -206,22 +207,51 @@ async def test_a_bind_that_fails_with_every_version_logs_one_error(
 async def test_a_device_without_a_column_limit(
     device: FakeGreeDevice, gree_logs: RecordingHandler
 ) -> None:
-    """One probe is enough when the first one passes, and no limit is kept."""
+    """One probe of the fixed size is enough, and every request stays within it."""
     client, transport = await connect(device)
+    props = [prop.value for prop in POLLED_PROPS]
 
     try:
         await client.bind(device.mac)
         probes = status_column_counts(device)
         device.reset_record()
-        await client.query_props(
-            [prop.value for prop in POLLED_PROPS], len(POLLED_PROPS)
-        )
+        await client.query_props(props, len(props))
     finally:
         await transport.disconnect()
 
-    assert probes == [len(POLLED_PROPS)]
-    assert any("are not limited" in line for line in gree_logs.messages())
-    assert status_column_counts(device) == [len(POLLED_PROPS)]
+    assert probes == [MAX_STATUS_PROPS]
+    assert any(
+        f"Status requests hold up to {MAX_STATUS_PROPS} columns" in line
+        for line in gree_logs.messages()
+    )
+    full, rest = divmod(len(props), MAX_STATUS_PROPS)
+    assert status_column_counts(device) == [MAX_STATUS_PROPS] * full + (
+        [rest] if rest else []
+    )
+
+
+async def test_no_request_is_large_enough_to_crash_a_module() -> None:
+    """Issue 691: a request of 40 columns knocked a module off the network.
+
+    That module answered 20 columns, gave an empty result at 30, and stopped
+    answering at 40. Neither the probe nor a poll asks for more than
+    MAX_STATUS_PROPS, so the bind and the poll work.
+    """
+    device = FakeGreeDevice(max_columns=29, crash_above=35)
+    await device.start()
+    client, transport = await connect(device)
+    props = [prop.value for prop in POLLED_PROPS]
+
+    try:
+        await client.bind(device.mac)
+        result = await client.query_props(props, len(props))
+    finally:
+        await transport.disconnect()
+        device.close()
+
+    assert device.answer_status
+    assert max(status_column_counts(device)) == MAX_STATUS_PROPS
+    assert result.prop_values
 
 
 async def test_a_device_with_a_column_limit(gree_logs: RecordingHandler) -> None:
@@ -708,7 +738,7 @@ async def test_unbind_and_rebind(device: FakeGreeDevice) -> None:
 
     assert client.bound
     assert client.encryption_key == DEFAULT_SESSION_KEY
-    assert status_column_counts(device) == [len(POLLED_PROPS)]
+    assert status_column_counts(device) == [MAX_STATUS_PROPS]
 
 
 async def test_unbind_on_an_unbound_client_does_nothing() -> None:

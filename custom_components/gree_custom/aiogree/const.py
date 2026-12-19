@@ -5,9 +5,14 @@ MAX_PACK_SIZE = 512
 # Some firmwares cap a status request by column count, not by size.
 # Measured on a U-CS532Z V3.75 unit: 29 props answered, 30 returned an empty
 # result and 31 or more got no reply at all, independent of the pack size.
-# The limit differs per firmware, so it is measured once right after binding
-# (DeviceApiClient.probe_device_limits) instead of fixed. The search never
-# goes below this size, and neither do the batches that use the result.
+# Some modules crash on a request far above their limit (issue 691), so no
+# status request holds more than MAX_STATUS_PROPS columns. Every limit seen so
+# far is above it: 29 on the U-CS532Z and on an LE60-13/GH zone controller,
+# between 20 and 30 on module firmware 362001061665 V2.06 (issue 691).
+# DeviceApiClient.probe_device_limits checks that size right after binding, and
+# looks for a smaller one on a unit that refuses it. The search never goes below
+# MIN_PACK_PROPS, and neither do the batches that use the result.
+MAX_STATUS_PROPS = 20
 MIN_PACK_PROPS = 5
 
 # A prop every unit answers. A probe request holds it, so a reply without it

@@ -34,6 +34,7 @@ from aiogree.api import (
 )
 from aiogree.cipher import GCM_ADD, CipherBase, CipherV2, EncryptionVersion
 from aiogree.cloud_api import CLOUD_SERVERS, GreeRegion
+from aiogree.const import MAX_STATUS_PROPS
 from aiogree.device import GreeDevice
 from aiogree.errors import (
     GreeBindingError,
@@ -256,7 +257,7 @@ async def test_a_property_the_unit_does_not_answer_is_dropped(
 async def test_a_poll_after_the_bind_asks_only_the_kept_props(
     unit: FakeGreeDevice,
 ) -> None:
-    """A unit without a column limit gets every kept prop in one request.
+    """A poll asks for every kept prop, in requests of MAX_STATUS_PROPS at most.
 
     The props the bind dropped stay out of every later poll.
     """
@@ -269,11 +270,15 @@ async def test_a_poll_after_the_bind_asks_only_the_kept_props(
     finally:
         await transport.disconnect()
 
-    kept = {prop.value for prop in device._state.polled_properties}  # noqa: SLF001
+    kept = [prop.value for prop in device._state.polled_properties]  # noqa: SLF001
     polls = [pack["cols"] for pack in unit.packs if pack.get("t") == "status"]
-    assert len(polls) == 1
-    assert set(polls[0]) == kept
-    assert GreeProp.FEAT_TURBO_MODE.value not in polls[0]
+    assert [len(cols) for cols in polls] == [
+        len(kept[i : i + MAX_STATUS_PROPS])
+        for i in range(0, len(kept), MAX_STATUS_PROPS)
+    ]
+    asked = [col for cols in polls for col in cols]
+    assert asked == kept
+    assert GreeProp.FEAT_TURBO_MODE.value not in asked
 
 
 async def test_an_info_reply_with_a_value_missing_still_binds(

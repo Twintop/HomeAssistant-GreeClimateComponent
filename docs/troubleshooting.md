@@ -65,7 +65,7 @@ The integration raises repair issues under **Settings** > **System** > **Repairs
 
 **A feature I expect is missing.** The device did not answer the property behind it at setup, or the feature is not enabled. Reconfigure the entry, choose **Edit a device**, and check **Device Features and Modes**. Use the `get_prop_values` action to see what the device answers. See [actions.md](actions.md). If the device answers the property but the integration has no entity for it, open an issue. We may need to add it.
 
-**The unit shows only default values, or every entity has the same value after every restart.** Some firmwares refuse a status request with too many columns. The integration measures the limit right after it binds and stays below it, so this should not happen. If it does, run `tools/probe_status_limit.py --host <ip>` from a checkout of the repo. Attach the output to an issue. See [development.md](development.md#tools).
+**The unit shows only default values, or every entity has the same value after every restart.** Some firmwares refuse a status request with too many columns. The integration asks for at most 20 columns per request, checks right after it binds that the unit answers that many, and goes lower if it does not. So this should not happen. If it does, run `tools/probe_status_limit.py --host <ip>` from a checkout of the repo. Attach the output to an issue. See [development.md](development.md#tools).
 
 **Changes made in the UI are undone after a restart.** The entry is managed by the `gree_custom:` block in `configuration.yaml`. The YAML wins at every start. Change the YAML instead, or remove the block to manage the entry in the UI. See [YAML configuration](configuration.md#yaml-configuration).
 

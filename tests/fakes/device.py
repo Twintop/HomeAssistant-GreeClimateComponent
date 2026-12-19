@@ -62,6 +62,7 @@ class FakeGreeDevice(asyncio.DatagramProtocol):
         reply_delay: float = 0.0,
         max_columns: int | None = None,
         silent_above: int | None = None,
+        crash_above: int | None = None,
         unsupported_props: set[str] | None = None,
         ignored_props: set[str] | None = None,
         ignore_first: int = 0,
@@ -93,6 +94,9 @@ class FakeGreeDevice(asyncio.DatagramProtocol):
             silent_above: Status requests above this many columns get no
                 reply at all, not even an empty one. Some firmwares do this
                 at their limit instead of the empty result of max_columns.
+            crash_above: A status request above this many columns makes the
+                device stop answering status requests, as a module that
+                drops off the network does (issue 691).
             unsupported_props: Columns the device leaves out of its reply.
             ignored_props: A status request that asks for any of these columns
                 gets no reply at all. Some firmwares do this (seen: ElcDatDte),
@@ -136,6 +140,7 @@ class FakeGreeDevice(asyncio.DatagramProtocol):
         self.reply_delay = reply_delay
         self.max_columns = max_columns
         self.silent_above = silent_above
+        self.crash_above = crash_above
         self.unsupported_props = unsupported_props or set()
         self.ignored_props = ignored_props or set()
         self.ignore_first = ignore_first
@@ -349,6 +354,12 @@ class FakeGreeDevice(asyncio.DatagramProtocol):
                 self.silent_above is not None
                 and len(pack.get("cols", [])) > self.silent_above
             ):
+                return None
+            if (
+                self.crash_above is not None
+                and len(pack.get("cols", [])) > self.crash_above
+            ):
+                self.answer_status = False
                 return None
             return self._wrap(self.build_status(pack), self.session_cipher())
 

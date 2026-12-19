@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 import logging
 
 from .api import (
-    POLLED_PROPS,
     BindingInfo,
     GreeProp,
     InfoProp,
@@ -17,6 +16,7 @@ from .api import (
 )
 from .cipher import CipherBase, EncryptionVersion, get_cipher
 from .const import (
+    MAX_STATUS_PROPS,
     MIN_PACK_PROPS,
     PROBE_TIMEOUT,
     PROBE_TIMEOUT_LOCAL,
@@ -49,10 +49,10 @@ class DeviceApiClient:
 
         self._listeners: list[Callable[[dict[str, str]], None]] = []
 
-        # How many columns one status request may carry on this device.
-        # Measured once by probe_device_limits() right after binding.
-        # None means the device has no limit we need to care about.
-        self._max_props: int | None = None
+        # How many columns one status request may carry on this device:
+        # MAX_STATUS_PROPS, or less when probe_device_limits() finds that the
+        # device refuses that many.
+        self._max_props: int = MAX_STATUS_PROPS
 
     #
     # Binding
@@ -127,26 +127,24 @@ class DeviceApiClient:
         await self.probe_device_limits()
 
     async def probe_device_limits(self) -> None:
-        """Measure how many columns one status request may carry.
+        """Check how many columns one status request may carry.
 
-        Some firmwares cap the number of columns per status request. The cap
-        differs per firmware, so it is measured here instead of being fixed.
-        The first probe asks for as many columns as the default poll has,
-        which is the largest status request the component sends. If that
-        works there is nothing to limit and `_max_props` stays None. If it
-        fails, a binary search below it looks for the largest size that
+        No status request holds more than MAX_STATUS_PROPS columns, because
+        some modules crash on a much larger request (issue 691). The first
+        probe asks for that many. If it works, `_max_props` stays there. If
+        it fails, a binary search below it looks for the largest size that
         still works. The result is kept until `unbind()`.
 
         A probe never raises. A device that answers nothing at all ends up on
         MIN_PACK_PROPS, and the empty status guard in `GreeDevice` deals with
         the rest.
         """
-        first = len(POLLED_PROPS)
+        first = MAX_STATUS_PROPS
 
         if await self._probe_columns(first):
-            self._max_props = None
+            self._max_props = first
             _LOGGER.debug(
-                "[%s] Status requests are not limited, %d columns are answered",
+                "[%s] Status requests hold up to %d columns",
                 self._mac,
                 first,
             )
@@ -247,7 +245,7 @@ class DeviceApiClient:
         self._listeners.clear()
 
         self._available = False
-        self._max_props = None
+        self._max_props = MAX_STATUS_PROPS
 
     async def rebind(self, force_bind: bool = False) -> None:
         """Try binding with the current transport.
