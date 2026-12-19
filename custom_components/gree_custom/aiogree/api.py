@@ -121,14 +121,51 @@ class GreeProp(StrEnum):
     # If set to 1 the unit will beep on every command (available on newer firmwares)
     BEEPER_NEW = "BuzzerCtrl"
 
+    # ZONE CONTROLLER
+    # Columns that only the ducted unit of a zone controller (sub-unit 00)
+    # has. Only that unit is polled for them, see ZONE_CONTROLLER_PROPS.
+    # Quiet, X-Fan and Energy Saving ("Save" on the wall panel) are in other
+    # columns than on other units. GreeDevice uses these columns for the
+    # Quiet, X-Fan and Energy Saving features, see
+    # ZONE_CONTROLLER_FEATURE_PROPS. The firmware spells Quiet "Quier".
+    ZONE_CONTROLLER_QUIET = "Quier"
+    ZONE_CONTROLLER_XFAN = "Dry"
+    ZONE_CONTROLLER_ENERGY_SAVING = "EnSvSt"
+    # The limits of Energy Saving. While it is on, a zone target is not lower
+    # than the cool limit in Cool, and not higher than the heat limit in Heat.
+    # Each limit is degrees Celsius minus 16, with a bit, like StTem and
+    # StFahFlg of a zone.
+    ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT = "CoolSvStTemMin"
+    ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT_BIT = "CSvStTemMinFlg"
+    ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT = "HeatSvStTemMax"
+    ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT_BIT = "HSvStTemMaxFlg"
+
 
 PROP_KEY_TO_ENUM = {prop.value: prop for prop in GreeProp}
 
+# The columns of the ZONE CONTROLLER section of GreeProp. They are not in
+# POLLED_PROPS. GreeDevice adds them to the poll of the ducted unit of a zone
+# controller only, once it knows the device type. So the column probe and the
+# first poll of every other unit stay as they were.
+ZONE_CONTROLLER_PROPS: tuple[GreeProp, ...] = (
+    GreeProp.ZONE_CONTROLLER_QUIET,
+    GreeProp.ZONE_CONTROLLER_XFAN,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT_BIT,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT_BIT,
+)
+
 # Props every device is polled for by default. The beeper is only written,
 # never read. The first poll drops every prop a device does not answer, so a
-# unit without the zone controller columns asks for them only once.
+# unit without the zone columns (StTem, StFahFlg, TemUnit) asks for them only
+# once.
 POLLED_PROPS: tuple[GreeProp, ...] = tuple(
-    p for p in GreeProp if p not in (GreeProp.BEEPER, GreeProp.BEEPER_NEW)
+    p
+    for p in GreeProp
+    if p not in (GreeProp.BEEPER, GreeProp.BEEPER_NEW)
+    and p not in ZONE_CONTROLLER_PROPS
 )
 
 
@@ -179,7 +216,6 @@ class OtherProps(StrEnum):
     UNKN_CoolFeel = "CoolFeel"
     UNKN_Coolmod = "Coolmod"
     UNKN_CoolNoise = "CoolNoise"
-    UNKN_CoolSvStTemMin = "CoolSvStTemMin"
     UNKN_CpsTem = "CpsTem"
     UNKN_CurTmHor = "CurTmHor"
     UNKN_CurTmMin = "CurTmMin"
@@ -238,7 +274,6 @@ class OtherProps(StrEnum):
     UNKN_HeatCool = "HeatCool"
     UNKN_HeatCoolType = "HeatCoolType"
     UNKN_HeatNoise = "HeatNoise"
-    UNKN_HeatSvStTemMax = "HeatSvStTemMax"
     UNKN_HumiSvStTemMin = "HumiSvStTemMin"
     UNKN_HumSor = "HumSor"
     UNKN_IDUAirQu = "IDUAirQu"
@@ -553,9 +588,24 @@ ZONE_CONTROLLER_MODES_TO_RAW: dict[OperationMode, int] = {
 }
 # It has no turbo column. Turbo is one more fan speed.
 ZONE_CONTROLLER_FAN_TURBO = 6
+# It has Quiet, X-Fan and Energy Saving in columns of its own. GreeDevice reads
+# and writes the column on the right in place of the one on the left, so the
+# features, entities and options of the left column work on it unchanged.
+ZONE_CONTROLLER_FEATURE_PROPS: dict[GreeProp, GreeProp] = {
+    GreeProp.FEAT_QUIET_MODE: GreeProp.ZONE_CONTROLLER_QUIET,
+    GreeProp.FEAT_XFAN: GreeProp.ZONE_CONTROLLER_XFAN,
+    GreeProp.FEAT_ENERGY_SAVING: GreeProp.ZONE_CONTROLLER_ENERGY_SAVING,
+}
+# The value the wall panel writes to turn Quiet on
+ZONE_CONTROLLER_QUIET_ON = 1
 # Added to the raw value of a target temperature column to get degrees
 # Celsius. StTem, the target temperature of a zone, is degrees Celsius minus 16.
-TARGET_TEMPERATURE_OFFSETS: dict[GreeProp, int] = {GreeProp.TARGET_TEMPERATURE_2: 16}
+# The limits of Energy Saving of a zone controller use the same encoding.
+TARGET_TEMPERATURE_OFFSETS: dict[GreeProp, int] = {
+    GreeProp.TARGET_TEMPERATURE_2: 16,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT: 16,
+    GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT: 16,
+}
 # The value the Gree app writes to turn Quiet on. On some units Quiet 1 does
 # not make the unit quiet (issue #491).
 QUIET_ON = 2

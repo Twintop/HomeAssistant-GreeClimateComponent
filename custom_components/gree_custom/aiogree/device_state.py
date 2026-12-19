@@ -9,6 +9,7 @@ from .api import (
     INFOPROP_KEY_TO_ENUM,
     POLLED_PROPS,
     PROP_KEY_TO_ENUM,
+    ZONE_CONTROLLER_PROPS,
     GreeProp,
     InfoProp,
 )
@@ -17,8 +18,11 @@ from .const import HELD_VALUE_TTL
 _LOGGER = logging.getLogger(__name__)
 
 # Props that are only written, never read: the beeper. A device never reports
-# them, so they count as detected on every device.
-WRITE_ONLY_PROPS: frozenset[GreeProp] = frozenset(GreeProp) - frozenset(POLLED_PROPS)
+# them, so they count as detected on every device. The zone controller columns
+# are not polled by default either, but they are read, see poll_also().
+WRITE_ONLY_PROPS: frozenset[GreeProp] = (
+    frozenset(GreeProp) - frozenset(POLLED_PROPS) - frozenset(ZONE_CONTROLLER_PROPS)
+)
 
 
 class DeviceState:
@@ -283,6 +287,21 @@ class DeviceState:
         self._held.pop(prop, None)
         _LOGGER.debug(
             "[%s] No longer updating property: %s", self._device_id, repr(prop)
+        )
+
+    def poll_also(self, props: Iterable[GreeProp]) -> None:
+        """Add props to the poll list, before the first bind poll.
+
+        For the columns that only one kind of device has, such as
+        ZONE_CONTROLLER_PROPS. The bind poll then drops the ones the device
+        does not answer, like any other prop. A later bind polls only what
+        the first one kept, so this adds nothing then.
+        """
+        if self._detected is not None:
+            return
+        self._props_to_poll = (
+            *self._props_to_poll,
+            *(p for p in props if p not in self._props_to_poll),
         )
 
     def accept_pushed(self, prop: GreeProp) -> None:

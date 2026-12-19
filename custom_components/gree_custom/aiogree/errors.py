@@ -63,3 +63,7 @@ class GreeSmartDryUnavailable(GreeUnsupportedState):
 
 class GreeHumidityControlTargetUnavailable(GreeUnsupportedState):
     """Humidity Control with a target humidity is only available in Cool with Normal Dry mode."""
+
+
+class GreeAutoUnavailable(GreeUnsupportedState):
+    """The ducted unit of a zone controller refuses Auto while Energy Saving is on."""

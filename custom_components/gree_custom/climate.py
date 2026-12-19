@@ -44,7 +44,7 @@ from .aiogree.api import (
     VerticalSwingMode,
 )
 from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
-from .aiogree.errors import GreeError, GreeTurboUnavailable
+from .aiogree.errors import GreeAutoUnavailable, GreeError, GreeTurboUnavailable
 from .const import (
     ATTR_EXTERNAL_HUMIDITY_SENSOR,
     ATTR_EXTERNAL_TEMPERATURE_SENSOR,
@@ -781,6 +781,11 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             self.coordinator.async_update_listeners()
 
             await self.coordinator.async_request_refresh()
+        except GreeAutoUnavailable as err:
+            # A zone controller with Energy Saving on. Nothing was sent.
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="auto_energy_saving"
+            ) from err
         except Exception as err:
             _LOGGER.exception("Error in '%s'", "async_set_hvac_mode")
             raise HomeAssistantError(

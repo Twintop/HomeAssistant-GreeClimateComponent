@@ -77,6 +77,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         set_func=lambda device, _, value: device.set_feature_fresh_air(value),
     ),
     GreeSwitchDescription(
+        # On a zone controller this is the Dry column, see GreeDevice._feature_prop
         key=GATTR_FEAT_XFAN,
         translation_key=GATTR_FEAT_XFAN,
         additional_available_func=lambda device: (
@@ -135,11 +136,10 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
         set_func=lambda device, _, value: device.set_feature_anti_direct_blow(value),
     ),
     GreeSwitchDescription(
+        # On a zone controller this is EnSvSt, available in every mode but Auto
         key=GATTR_FEAT_ENERGY_SAVING,
         translation_key=GATTR_FEAT_ENERGY_SAVING,
-        additional_available_func=(
-            lambda device: device.operation_mode is OperationMode.cool
-        ),
+        additional_available_func=lambda device: device.energy_saving_available,
         value_func=lambda device, _: device.feature_energy_saving,
         set_func=lambda device, _, value: device.set_feature_energy_saving(value),
     ),

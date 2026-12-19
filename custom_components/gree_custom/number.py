@@ -10,13 +10,14 @@ from homeassistant.components.number import (
     NumberEntityDescription,
     NumberMode,
 )
-from homeassistant.const import PERCENTAGE
+from homeassistant.const import PERCENTAGE, EntityCategory
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .aiogree.api import (
     DeviceType,
+    GreeProp,
     HumidityControlMode,
     OperationMode,
     TemperatureUnits,
@@ -33,6 +34,9 @@ from .aiogree.const import (
 )
 from .aiogree.device import GreeDevice
 from .const import (
+    GATTR_ENERGY_SAVING_COOL_LIMIT,
+    GATTR_ENERGY_SAVING_HEAT_LIMIT,
+    GATTR_FEAT_ENERGY_SAVING,
     GATTR_FEAT_HUMIDITY,
     GATTR_FEAT_HUMIDITY_TARGET,
     GATTR_ZONE_TARGET_TEMPERATURE,
@@ -43,6 +47,20 @@ from .entity import GreeEntity, GreeEntityDescription
 from .platform_helpers import supported_descriptions
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _min_temperature(device: GreeDevice) -> int:
+    """Return the lowest target temperature, in the unit of the device."""
+    if device.target_temperature_unit is TemperatureUnits.F:
+        return MIN_TEMP_F
+    return MIN_TEMP_C
+
+
+def _max_temperature(device: GreeDevice) -> int:
+    """Return the highest target temperature, in the unit of the device."""
+    if device.target_temperature_unit is TemperatureUnits.F:
+        return MAX_TEMP_F
+    return MAX_TEMP_C
 
 
 class GreeNumberDescription(
@@ -97,16 +115,8 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
         device_filter=lambda device: device.device_type is DeviceType.ZONE,
         device_class=NumberDeviceClass.TEMPERATURE,
         mode=NumberMode.BOX,
-        min_func=lambda device: (
-            MIN_TEMP_F
-            if device.target_temperature_unit is TemperatureUnits.F
-            else MIN_TEMP_C
-        ),
-        max_func=lambda device: (
-            MAX_TEMP_F
-            if device.target_temperature_unit is TemperatureUnits.F
-            else MAX_TEMP_C
-        ),
+        min_func=_min_temperature,
+        max_func=_max_temperature,
         unit_func=lambda device: UNITS_GREE_TO_HA[device.target_temperature_unit],
         step_func=lambda device: device.target_temperature_step,
         # In Auto the controller sets the target of every zone itself
@@ -115,6 +125,45 @@ NUMBER_TYPES: list[GreeNumberDescription] = [
         ),
         value_func=lambda device: device.target_temperature,
         set_func=lambda device, value: device.set_target_temperature(value),
+        updates_device=True,
+    ),
+    # The limits of Energy Saving on the ducted unit of a zone controller. They
+    # come with the Energy Saving feature. The wall panel sets them in whole
+    # degrees, in Celsius or Fahrenheit, like the zone targets.
+    GreeNumberDescription(
+        feature_key_override=GATTR_FEAT_ENERGY_SAVING,
+        key=GATTR_ENERGY_SAVING_COOL_LIMIT,
+        translation_key=GATTR_ENERGY_SAVING_COOL_LIMIT,
+        device_filter=lambda device: device.supports_property(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT
+        ),
+        device_class=NumberDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        mode=NumberMode.BOX,
+        native_step=1,
+        min_func=_min_temperature,
+        max_func=_max_temperature,
+        unit_func=lambda device: UNITS_GREE_TO_HA[device.target_temperature_unit],
+        value_func=lambda device: device.energy_saving_cool_limit,
+        set_func=lambda device, value: device.set_energy_saving_cool_limit(value),
+        updates_device=True,
+    ),
+    GreeNumberDescription(
+        feature_key_override=GATTR_FEAT_ENERGY_SAVING,
+        key=GATTR_ENERGY_SAVING_HEAT_LIMIT,
+        translation_key=GATTR_ENERGY_SAVING_HEAT_LIMIT,
+        device_filter=lambda device: device.supports_property(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT
+        ),
+        device_class=NumberDeviceClass.TEMPERATURE,
+        entity_category=EntityCategory.CONFIG,
+        mode=NumberMode.BOX,
+        native_step=1,
+        min_func=_min_temperature,
+        max_func=_max_temperature,
+        unit_func=lambda device: UNITS_GREE_TO_HA[device.target_temperature_unit],
+        value_func=lambda device: device.energy_saving_heat_limit,
+        set_func=lambda device, value: device.set_energy_saving_heat_limit(value),
         updates_device=True,
     ),
 ]

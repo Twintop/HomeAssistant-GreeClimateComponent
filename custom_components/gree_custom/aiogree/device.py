@@ -15,9 +15,12 @@ from .api import (
     TARGET_TEMPERATURE_OFFSETS,
     ZONE_CONTROLLER_AC_UNIT_SUFFIX,
     ZONE_CONTROLLER_FAN_TURBO,
+    ZONE_CONTROLLER_FEATURE_PROPS,
     ZONE_CONTROLLER_MODES,
     ZONE_CONTROLLER_MODES_TO_RAW,
     ZONE_CONTROLLER_NAME_PREFIX,
+    ZONE_CONTROLLER_PROPS,
+    ZONE_CONTROLLER_QUIET_ON,
     ZONE_CONTROLLER_TYPES,
     AuxiliaryHeatMode,
     DeviceType,
@@ -46,6 +49,7 @@ from .const import (
 from .device_api_client import DeviceApiClient
 from .device_state import DeviceState
 from .errors import (
+    GreeAutoUnavailable,
     GreeBindingError,
     GreeConnectionError,
     GreeContinuousDryUnavailable,
@@ -281,6 +285,7 @@ class GreeDevice:
         try:
             await self.fetch_device_info()
             self._detect_device_type()
+            self._poll_zone_controller_props()
             await self._fetch_bind_status()
             self._remove_unsupported_props()
         except Exception:
@@ -332,6 +337,27 @@ class GreeDevice:
             self._device_type = DeviceType.ZONE
 
         _LOGGER.debug("[%s] Device type: %s", self.unique_id, self._device_type)
+
+    def _poll_zone_controller_props(self) -> None:
+        """Poll the columns that only the ducted unit of a zone controller has.
+
+        They are not in POLLED_PROPS, so no other unit is asked for them. The
+        bind poll drops the ones the unit does not answer, as for every other
+        column.
+        """
+        if self._device_type is DeviceType.ZONE_CONTROLLER:
+            self._state.poll_also(ZONE_CONTROLLER_PROPS)
+
+    def _feature_prop(self, prop: GreeProp) -> GreeProp:
+        """Return the column that holds a feature on this device.
+
+        That is the prop itself, except on the ducted unit of a zone
+        controller: it has Quiet, X-Fan and Energy Saving in columns of its
+        own, see ZONE_CONTROLLER_FEATURE_PROPS.
+        """
+        if self._device_type is DeviceType.ZONE_CONTROLLER:
+            return ZONE_CONTROLLER_FEATURE_PROPS.get(prop, prop)
+        return prop
 
     async def unbind_device(self) -> None:
         """Properly disconnect the device from transport."""
@@ -853,7 +879,7 @@ class GreeDevice:
 
         # We consider a property as unsupported if it is not present in the raw state list
         # This assumes that the full state is fetched at least once before this method is called
-        return self._state.supports(property)
+        return self._state.supports(self._feature_prop(property))
 
     def detects_property(self, property: GreeProp) -> bool:
         """Return True if the device answered the property at bind.
@@ -867,7 +893,7 @@ class GreeDevice:
         ):
             return self._state.detects(GreeProp.FAN_SPEED)
 
-        return self._state.detects(property)
+        return self._state.detects(self._feature_prop(property))
 
     async def check_fw_updates(self) -> tuple[bool, FirmwareInfoResponse | None]:
         """Check for device updates. Returns the latest firmware info if possible."""
@@ -1191,7 +1217,22 @@ class GreeDevice:
         )
 
     def set_operation_mode(self, mode: OperationMode) -> None:
-        """Set the device operation mode."""
+        """Set the device operation mode.
+
+        The ducted unit of a zone controller refuses Auto while Energy Saving
+        is on, and so does this, with GreeAutoUnavailable.
+        """
+        zone_controller = self._device_type is DeviceType.ZONE_CONTROLLER
+
+        # Energy Saving on makes the controller leave Auto, and a switch to
+        # Auto with it on is not taken. The wall panel does not offer Auto
+        # then. Checked first, so nothing is left pending.
+        if (
+            zone_controller
+            and mode is OperationMode.auto
+            and self.feature_energy_saving
+        ):
+            raise GreeAutoUnavailable("Auto is not available while Energy Saving is on")
 
         # Force disable Humidity Control
         if self.feature_humidity_control != HumidityControlMode.disabled:
@@ -1202,8 +1243,13 @@ class GreeDevice:
             )
             self.set_feature_humidity_control(HumidityControlMode.disabled)
 
-        # Disable Energy Saver when changing to modes that are not Cool
-        if mode != OperationMode.cool and self.feature_energy_saving:
+        # Disable Energy Saver when changing to modes that are not Cool. On a
+        # zone controller it stays on in every mode, as on the wall panel.
+        if (
+            not zone_controller
+            and mode != OperationMode.cool
+            and self.feature_energy_saving
+        ):
             self.set_feature_energy_saving(False)
 
         # Disable Smart Heat when changing to modes that are not Hear
@@ -1238,9 +1284,15 @@ class GreeDevice:
         """Set the device fan speed mode.
 
         Setting a fan speed other than 'Auto' will deactivate Energy Saving and Smart Heat features.
+        Not Energy Saving on a zone controller: there it limits the zone
+        targets, not the fan, and the wall panel keeps it on at any fan speed.
         """
 
-        if speed is not FanSpeed.auto and self.feature_energy_saving:
+        if (
+            speed is not FanSpeed.auto
+            and self._device_type is not DeviceType.ZONE_CONTROLLER
+            and self.feature_energy_saving
+        ):
             self.set_feature_energy_saving(False)
             _LOGGER.info(
                 "[%s] Energy saving mode disabled because of fan mode setting",
@@ -1503,11 +1555,11 @@ class GreeDevice:
     @property
     def feature_x_fan(self) -> bool:
         """Return the x-fan mode state."""
-        return self._state.get_bool(GreeProp.FEAT_XFAN)
+        return self._state.get_bool(self._feature_prop(GreeProp.FEAT_XFAN))
 
     def set_feature_xfan(self, value: bool) -> None:
         """Set the x-fan mode state."""
-        self._state.set_bool(GreeProp.FEAT_XFAN, value)
+        self._state.set_bool(self._feature_prop(GreeProp.FEAT_XFAN), value)
 
     @property
     def feature_health(self) -> bool:
@@ -1595,7 +1647,7 @@ class GreeDevice:
 
         Any value other than 0 means Quiet is on. Units report 1 or 2.
         """
-        return self._state.get_bool(GreeProp.FEAT_QUIET_MODE)
+        return self._state.get_bool(self._feature_prop(GreeProp.FEAT_QUIET_MODE))
 
     def set_feature_quiet(self, value: bool) -> None:
         """Set the quiet mode state.
@@ -1605,11 +1657,19 @@ class GreeDevice:
 
         # The Gree app sends 2, not 1. On some units Quiet 1 does not make the
         # unit quiet (issue #491), so do not change this back to set_bool(). A unit that
-        # never answers Quiet 2 gets 1 once it took it (issue 633).
-        self._state.set(GreeProp.FEAT_QUIET_MODE, self._quiet_on_value if value else 0)
+        # never answers Quiet 2 gets 1 once it took it (issue 633). A zone
+        # controller gets the 1 its wall panel writes.
+        on = self._quiet_on_value
+        if self._device_type is DeviceType.ZONE_CONTROLLER:
+            on = ZONE_CONTROLLER_QUIET_ON
+        self._state.set(
+            self._feature_prop(GreeProp.FEAT_QUIET_MODE), on if value else 0
+        )
 
         # Quiet and Turbo exclude each other, as in the Gree app: Quiet on turns
         # Turbo off. Only for a unit that has Turbo, so no unknown column is sent.
+        # A zone controller does not take Quiet in Turbo, so the fan speed goes
+        # to High in the same command (see set_feature_turbo).
         if value and self.supports_property(GreeProp.FEAT_TURBO_MODE):
             self.set_feature_turbo(False)
 
@@ -1641,9 +1701,10 @@ class GreeDevice:
                 "Turbo mode is only available under Cool or Heat modes"
             )
 
-        # Turbo on turns Quiet off, as in the Gree app.
+        # Turbo on turns Quiet off, as in the Gree app and on the wall panel of
+        # a zone controller.
         if value and self.supports_property(GreeProp.FEAT_QUIET_MODE):
-            self._state.set(GreeProp.FEAT_QUIET_MODE, 0)
+            self._state.set(self._feature_prop(GreeProp.FEAT_QUIET_MODE), 0)
 
         if self._device_type in ZONE_CONTROLLER_TYPES:
             # A zone controller has no turbo column. Turbo is fan speed 6, and
@@ -1693,19 +1754,31 @@ class GreeDevice:
     @property
     def feature_energy_saving(self) -> bool:
         """Return the energy saving mode state."""
-        return self._state.get_bool(GreeProp.FEAT_ENERGY_SAVING)
+        return self._state.get_bool(self._feature_prop(GreeProp.FEAT_ENERGY_SAVING))
+
+    @property
+    def energy_saving_available(self) -> bool:
+        """Return True if Energy Saving can be turned on in the current mode.
+
+        That is Cool. On a zone controller it is every mode but Auto: Energy
+        Saving turned on in Auto makes the controller leave Auto for Heat.
+        """
+        if self._device_type is DeviceType.ZONE_CONTROLLER:
+            return self.operation_mode is not OperationMode.auto
+        return self.operation_mode is OperationMode.cool
 
     def set_feature_energy_saving(self, value: bool) -> None:
         """Set the energy saving mode state.
 
-        This feature is only available under `Cool` mode.
+        This feature is only available under `Cool` mode, or every mode but
+        `Auto` on a zone controller, see energy_saving_available.
         This feature is incompatible with `Sleep` and `Smart Heat`, and will force disable them if activated.
         The device will ignore the temperature and fan settings.
         """
 
-        if value and self.operation_mode is not OperationMode.cool:
+        if value and not self.energy_saving_available:
             raise GreeEnergySavingUnavailable(
-                "Energy saving is only available under Cool mode."
+                "Energy saving is only available under Cool mode, or every mode but Auto on a zone controller."
             )
 
         # Mirror the remote/app functionality. Only for a feature the device
@@ -1716,7 +1789,85 @@ class GreeDevice:
             if self.supports_property(GreeProp.FEAT_SMART_HEAT_8C):
                 self.set_feature_smart_heat(False)
 
-        self._state.set_bool(GreeProp.FEAT_ENERGY_SAVING, value)
+        self._state.set_bool(self._feature_prop(GreeProp.FEAT_ENERGY_SAVING), value)
+
+    @property
+    def energy_saving_cool_limit(self) -> float | None:
+        """Return the cool limit of Energy Saving, in target_temperature_unit.
+
+        Only the ducted unit of a zone controller has it. While Energy Saving
+        is on, a zone target in Cool is not lower than this. None on other
+        units.
+        """
+        return self._energy_saving_limit(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT,
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT_BIT,
+        )
+
+    def set_energy_saving_cool_limit(self, value: float) -> None:
+        """Set the cool limit of Energy Saving, in target_temperature_unit."""
+        self._set_energy_saving_limit(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT,
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT_BIT,
+            value,
+        )
+
+    @property
+    def energy_saving_heat_limit(self) -> float | None:
+        """Return the heat limit of Energy Saving, in target_temperature_unit.
+
+        Only the ducted unit of a zone controller has it. While Energy Saving
+        is on, a zone target in Heat is not higher than this. None on other
+        units.
+        """
+        return self._energy_saving_limit(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT,
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT_BIT,
+        )
+
+    def set_energy_saving_heat_limit(self, value: float) -> None:
+        """Set the heat limit of Energy Saving, in target_temperature_unit."""
+        self._set_energy_saving_limit(
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT,
+            GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT_BIT,
+            value,
+        )
+
+    def _energy_saving_limit(self, prop: GreeProp, bit_prop: GreeProp) -> float | None:
+        """Read a limit of Energy Saving, encoded like the target of a zone.
+
+        In Celsius the bit is the half degree, in Fahrenheit it picks the
+        degree from the table, as for target_temperature.
+        """
+        if not self._state.supports(prop):
+            return None
+        raw = self._state.get(prop)
+        if raw is None:
+            return None
+
+        raw_c = raw + TARGET_TEMPERATURE_OFFSETS[prop]
+        bit = (self._state.get(bit_prop) or 0) if self._state.supports(bit_prop) else 0
+        if self.target_temperature_unit == TemperatureUnits.F:
+            return gree_get_target_temperature_f(raw_c, bit)
+        return gree_get_target_temperature_c(raw_c, bit)
+
+    def _set_energy_saving_limit(
+        self, prop: GreeProp, bit_prop: GreeProp, value: float
+    ) -> None:
+        """Set a limit of Energy Saving, in whole degrees, with its bit.
+
+        The wall panel sets the limits in whole degrees. The bit is sent too,
+        as for the target of a zone, so an old bit does not stay.
+        """
+        if self.target_temperature_unit == TemperatureUnits.F:
+            raw_c, bit = gree_get_target_temp_props_from_f(round(value))
+        else:
+            raw_c, bit = gree_get_target_temp_props_from_c(math.floor(value + 0.5))
+
+        props = {prop: raw_c - TARGET_TEMPERATURE_OFFSETS[prop]}
+        if self._state.supports(bit_prop):
+            props[bit_prop] = bit
+        self._state.update(props)
 
     @property
     def feature_anti_direct_blow(self) -> bool:

@@ -113,17 +113,17 @@ State lives in `DeviceState`, one per device.
 - `unknown` holds columns the device sent that we do not know. They show up in diagnostics.
 - `supports(prop)` is true only if the prop is in `raw` and in the capability list. The beeper is never in `raw`, so it only needs the capability list.
 - `detects(prop)` is true if the device answered the prop at bind, whatever the capability list. The beeper is always detected.
-- `polled_properties` is the list that goes out on every poll. It only shrinks.
+- `polled_properties` is the list that goes out on every poll. It starts as `POLLED_PROPS`, and after that it only shrinks. The one exception is `poll_also()`, which adds the zone controller columns (`ZONE_CONTROLLER_PROPS`) to the ducted unit of a zone controller before its first bind poll, see [protocol.md](protocol.md#zone-controllers).
 - Push-only props (`_push_only_props`) are not polled, but are taken from a status the device sends on its own. `accept_pushed(prop)` moves a prop there from the poll list. They count as detected, and `apply_capabilities()` gates them like polled props. Only `ElcAll` uses this, on a unit that answers `ElcEn=1` over a transport that delivers pushes. See [protocol.md](protocol.md#energy-metering).
 
 ## Detection and capabilities
 
 A device polls and writes only the props that its configured features and climate options need.
 
-- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the props of the features in `ATTR_FEATURES_TO_PROP_MAP` that the user did not turn on. `Dwet` belongs to Humidity Control, together with `Dmod`. A prop that two features share, such as `Lig`, is kept when either one is on.
+- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the props of the features in `ATTR_FEATURES_TO_PROP_MAP` that the user did not turn on. `Dwet` belongs to Humidity Control, together with `Dmod`. The zone controller columns belong to their feature too: `Dry` to X-Fan, and `EnSvSt` and its limits to Energy Saving. A prop that two features share, such as `Lig`, is kept when either one is on.
 - The climate options leave out more props, but only when the option is set and empty. An option that is not set keeps its props, because the climate entity then uses its default list.
   - No HVAC modes: there is no climate entity, so `SetTem`, `TemRec`, `Add0.5` and `Add0.1` are left out. `Mod` is left out too, unless a feature that reads the mode is on: Sleep, Smart Heat 8°C, Energy Saving and Humidity Control check the mode before they turn on, Auxiliary Heat is only available in some modes, and Auto X-Fan acts in Cool. `StTem` and `StFahFlg` stay, because a zone uses them.
-  - No fan modes: `WdSpd`, `Quiet` and `Tur` are left out. Without Quiet or Turbo in the list, `Quiet` or `Tur` is left out. A zone controller has turbo as a fan speed, so `WdSpd` stays while the list has any mode.
+  - No fan modes: `WdSpd`, `Quiet`, `Quier` and `Tur` are left out. Without Quiet or Turbo in the list, `Quiet` and `Quier` (Quiet of a zone controller) or `Tur` is left out. A zone controller has turbo as a fan speed, so `WdSpd` stays while the list has any mode.
   - No vertical swing modes: `SwUpDn`. No horizontal swing modes: `SwingLfRig`.
   - Half degrees off: `Add0.5` and `Add0.1`. `TemRec` stays, because it is also the bit for whole degrees Fahrenheit. When the option is not set, both columns stay, because a zone then uses half degrees. The options form shows the field on `detects_half_degrees`, which ignores the capabilities.
 - Some props are never left out: `Pow`, which the zone feature maps to, and every prop in `ATTR_SENSORS_TO_PROP_MAP`, such as `CompressorFqy`. The temperature units are in no feature and no option, so they stay too.

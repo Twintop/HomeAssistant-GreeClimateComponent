@@ -35,11 +35,25 @@ _LOGGER = logging.getLogger(__name__)
 T = TypeVar("T", bound=GreeEntityDescription)
 
 # The props each feature needs. Humidity Control also writes the target, Dwet.
+# The ducted unit of a zone controller has X-Fan and Energy Saving in columns of
+# its own (ZONE_CONTROLLER_FEATURE_PROPS), and the limits of Energy Saving.
 _FEATURE_PROPS: dict[str, list[GreeProp]] = {
     **ATTR_FEATURES_TO_PROP_MAP,
     GATTR_FEAT_HUMIDITY: [
         *ATTR_FEATURES_TO_PROP_MAP[GATTR_FEAT_HUMIDITY],
         GreeProp.FEATURE_HUMIDITY_TARGET,
+    ],
+    GATTR_FEAT_XFAN: [
+        *ATTR_FEATURES_TO_PROP_MAP[GATTR_FEAT_XFAN],
+        GreeProp.ZONE_CONTROLLER_XFAN,
+    ],
+    GATTR_FEAT_ENERGY_SAVING: [
+        *ATTR_FEATURES_TO_PROP_MAP[GATTR_FEAT_ENERGY_SAVING],
+        GreeProp.ZONE_CONTROLLER_ENERGY_SAVING,
+        GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT,
+        GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_COOL_LIMIT_BIT,
+        GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT,
+        GreeProp.ZONE_CONTROLLER_ENERGY_SAVING_HEAT_LIMIT_BIT,
     ],
 }
 
@@ -182,7 +196,8 @@ def _climate_option_props_left_out(
         if not fan_modes:
             left_out.add(GreeProp.FAN_SPEED)
         if GATTR_FEAT_QUIET_MODE not in fan_modes:
-            left_out.add(GreeProp.FEAT_QUIET_MODE)
+            # Quier is Quiet on a zone controller
+            left_out |= {GreeProp.FEAT_QUIET_MODE, GreeProp.ZONE_CONTROLLER_QUIET}
         if GATTR_FEAT_TURBO not in fan_modes:
             left_out.add(GreeProp.FEAT_TURBO_MODE)
 
