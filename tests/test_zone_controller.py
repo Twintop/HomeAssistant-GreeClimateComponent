@@ -2,8 +2,9 @@
 
 A zone controller is a gateway like a VRF gateway, but its sub-units are not
 indoor units. Sub-unit `00` is the ducted unit, which numbers its modes in its
-own way and has turbo as a fan speed. The other sub-units are zones, with an
-on/off state and a target temperature. See docs/protocol.md.
+own way, has turbo as a fan speed, and has Quiet, X-Fan and Energy Saving in
+other columns. The other sub-units are zones, with an on/off state and a
+target temperature. See docs/protocol.md.
 """
 
 # pylint: disable=redefined-outer-name
@@ -11,6 +12,7 @@ on/off state and a target temperature. See docs/protocol.md.
 # pytest pattern, not shadowing.
 
 from collections.abc import AsyncIterator
+from typing import Any
 
 from aiogree.api import (
     DeviceType,
@@ -21,14 +23,14 @@ from aiogree.api import (
     TemperatureUnits,
 )
 from aiogree.device import GreeDevice
-from aiogree.errors import GreeTurboUnavailable
+from aiogree.errors import GreeEnergySavingUnavailable, GreeTurboUnavailable
 from aiogree.transport_udp import GreeUdpTransport
 import pytest
 
 from .conftest import DISCOVERY_PORT, DiscoverOne, RecordingHandler
 from .fakes.device import FakeGreeDevice
 from .fakes.vrf import FakeVrfGateway
-from .fakes.zone import ZONE_CONTROLLER_MAC, FakeZoneController
+from .fakes.zone import PANEL_COLUMNS, ZONE_CONTROLLER_MAC, FakeZoneController
 
 
 @pytest.fixture
@@ -445,6 +447,239 @@ async def test_a_zone_is_opened_and_closed_with_its_power(
 
 
 #
+# The functions of the wall panel on the ducted unit: Quiet, X-Fan and Energy
+# Saving with its two limits. Each was checked on the wall panel of a real
+# controller.
+#
+
+BEEPER_COLUMNS = {GreeProp.BEEPER.value, GreeProp.BEEPER_NEW.value}
+
+
+def commands(controller: FakeZoneController) -> list[dict[str, Any]]:
+    """Return the values of every command since the last reset_record().
+
+    Without the beeper columns, which every command carries.
+    """
+    return [
+        {
+            column: value
+            for column, value in zip(pack["opt"], pack["p"], strict=True)
+            if column not in BEEPER_COLUMNS
+        }
+        for pack in controller.packs
+        if pack.get("t") == "cmd"
+    ]
+
+
+async def set_ac_unit(
+    controller: FakeZoneController, ac_unit: GreeDevice, **values: int
+) -> None:
+    """Change the ducted unit on the wall panel, and read it."""
+    controller.units[controller.ac_unit].update(values)
+    await ac_unit.fetch_device_status()
+    controller.reset_record()
+
+
+async def test_only_the_ducted_unit_keeps_the_panel_columns(
+    controller: FakeZoneController, ac_unit: GreeDevice, zone: GreeDevice
+) -> None:
+    """A zone answers them with 0, but the functions belong to the ducted unit."""
+    controller.reset_record()
+    await ac_unit.fetch_device_status()
+    await zone.fetch_device_status()
+
+    asked: dict[str, set[str]] = {}
+    for pack in controller.packs:
+        asked.setdefault(pack.get("mac", ""), set()).update(pack.get("cols", []))
+    assert asked[controller.ac_unit] >= set(PANEL_COLUMNS)
+    assert not asked[controller.zone_macs[0]] & set(PANEL_COLUMNS)
+
+    assert not zone.supports_property(GreeProp.FEAT_QUIET_MODE)
+    assert not zone.supports_property(GreeProp.FEAT_XFAN)
+    assert not zone.supports_property(GreeProp.FEAT_ENERGY_SAVING)
+    assert zone.energy_saving_limit(OperationMode.cool) is None
+
+
+async def test_quiet_is_quier_on_the_ducted_unit(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """The firmware spells it Quier, and the wall panel writes 1, not 2."""
+    await set_ac_unit(controller, ac_unit, Mod=1, WdSpd=2)
+    assert ac_unit.supports_property(GreeProp.FEAT_QUIET_MODE)
+
+    ac_unit.set_feature_quiet(True)
+    await ac_unit.push_device_status()
+    assert ac_unit.feature_quiet is True
+
+    ac_unit.set_feature_quiet(False)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Quier": 1}, {"Quier": 0}]
+    assert ac_unit.feature_quiet is False
+
+
+async def test_quiet_from_turbo_goes_to_high_in_the_same_command(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """The controller does not take Quiet in Turbo. The wall panel goes to High."""
+    await set_ac_unit(controller, ac_unit, Mod=1, WdSpd=6)
+
+    ac_unit.set_feature_quiet(True)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Quier": 1, "WdSpd": FanSpeed.high.value}]
+    assert controller.units[controller.ac_unit]["Quier"] == 1
+    assert ac_unit.feature_turbo is False
+
+
+async def test_turbo_turns_quiet_off(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """As on the wall panel."""
+    await set_ac_unit(controller, ac_unit, Mod=2, WdSpd=3, Quier=1)
+
+    ac_unit.set_feature_turbo(True)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Quier": 0, "WdSpd": 6}]
+    assert ac_unit.feature_quiet is False
+
+
+async def test_x_fan_is_the_dry_column_on_the_ducted_unit(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Dry is the name of the X-Fan column here, not a mode."""
+    await set_ac_unit(controller, ac_unit, Mod=1)
+    assert ac_unit.supports_property(GreeProp.FEAT_XFAN)
+
+    ac_unit.set_feature_xfan(True)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Dry": 1}]
+    assert ac_unit.feature_x_fan is True
+    assert ac_unit.operation_mode is OperationMode.cool
+
+
+async def test_a_second_bind_still_detects_a_feature_that_is_off(
+    controller: FakeZoneController,
+) -> None:
+    """The options form must still offer it. Its column is not polled then."""
+    xfan = {GreeProp.FEAT_XFAN, GreeProp.FEAT_XFAN_2}
+    transport = GreeUdpTransport(
+        controller.host, controller.port, max_retries=1, timeout=0.3
+    )
+    device = GreeDevice(
+        name="AC unit",
+        mac_addr=controller.ac_unit,
+        capabilities=[prop for prop in GreeProp if prop not in xfan],
+    )
+    try:
+        for _ in range(2):
+            await device.bind_with_transport(
+                local_controller_mac=controller.mac, local_transport=transport
+            )
+            assert device.detects_property(GreeProp.FEAT_XFAN)
+            assert not device.supports_property(GreeProp.FEAT_XFAN)
+    finally:
+        await transport.disconnect()
+
+
+@pytest.mark.parametrize("raw", [1, 2, 3, 4], ids=["cool", "heat", "dry", "fan"])
+async def test_energy_saving_is_available_in_every_mode_but_auto(
+    controller: FakeZoneController, ac_unit: GreeDevice, raw: int
+) -> None:
+    """Not only in Cool, as on other units."""
+    await set_ac_unit(controller, ac_unit, Mod=raw)
+    assert ac_unit.supports_property(GreeProp.FEAT_ENERGY_SAVING)
+    assert ac_unit.energy_saving_available
+
+    ac_unit.set_feature_energy_saving(True)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"EnSvSt": 1}]
+    assert ac_unit.feature_energy_saving is True
+
+
+async def test_energy_saving_is_refused_in_auto(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Energy Saving turned on in Auto makes the controller leave Auto for Heat."""
+    await set_ac_unit(controller, ac_unit, Mod=5)
+    assert not ac_unit.energy_saving_available
+
+    with pytest.raises(GreeEnergySavingUnavailable):
+        ac_unit.set_feature_energy_saving(True)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == []
+
+
+async def test_energy_saving_stays_on_through_a_mode_change(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Other units turn it off when they leave Cool. The wall panel keeps it on."""
+    await set_ac_unit(controller, ac_unit, Mod=1, EnSvSt=1)
+
+    ac_unit.set_operation_mode(OperationMode.heat)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Mod": 2}]
+    assert ac_unit.feature_energy_saving is True
+
+
+async def test_auto_is_not_available_while_energy_saving_is_on(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """The controller does not take Auto then, so the climate entity refuses it."""
+    await set_ac_unit(controller, ac_unit, Mod=1)
+    assert ac_unit.auto_available
+
+    await set_ac_unit(controller, ac_unit, EnSvSt=1)
+    assert not ac_unit.auto_available
+
+
+async def test_a_fan_speed_keeps_energy_saving_on(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """On other units a fan speed turns it off. Here it limits the zone targets."""
+    await set_ac_unit(controller, ac_unit, Mod=1, WdSpd=0, EnSvSt=1)
+
+    ac_unit.set_fan_speed(FanSpeed.low)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"WdSpd": FanSpeed.low.value}]
+    assert ac_unit.feature_energy_saving is True
+
+
+async def test_the_energy_saving_limits_are_read_like_a_zone_target(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Degrees Celsius minus 16, as the wall panel showed them: 24 and 20."""
+    await set_ac_unit(controller, ac_unit, CoolSvStTemMin=8, HeatSvStTemMax=4)
+
+    assert ac_unit.energy_saving_limit(OperationMode.cool) == 24
+    assert ac_unit.energy_saving_limit(OperationMode.heat) == 20
+
+
+async def test_an_energy_saving_limit_is_sent_with_its_bit(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Whole degrees. In Fahrenheit the bit picks the degree, as for a zone."""
+    await set_ac_unit(controller, ac_unit, CSvStTemMinFlg=1)
+
+    ac_unit.set_energy_saving_limit(OperationMode.cool, 17)
+    await ac_unit.push_device_status()
+    assert commands(controller) == [{"CoolSvStTemMin": 1, "CSvStTemMinFlg": 0}]
+
+    set_unit(controller, TemperatureUnits.F)
+    await set_ac_unit(controller, ac_unit)
+    ac_unit.set_energy_saving_limit(OperationMode.heat, 72)
+    await ac_unit.push_device_status()
+    assert commands(controller) == [{"HeatSvStTemMax": 6, "HSvStTemMaxFlg": 1}]
+    assert ac_unit.energy_saving_limit(OperationMode.heat) == 72
+
+
+#
 # Other devices are not affected
 #
 
@@ -551,6 +786,35 @@ async def test_a_unit_without_the_bit_gets_the_target_alone() -> None:
     assert "SetTem" in sent
     assert not sent & {"TemRec", "StFahFlg"}
     assert not device.has_target_temperature_bit
+
+
+async def test_a_unit_that_answers_both_columns_keeps_its_own() -> None:
+    """Quiet, Blo and SvSt win over the columns of a zone controller.
+
+    The fake answers every column it is asked for. Without EnSvSt in use, the
+    limits are dropped too.
+    """
+    unit = FakeGreeDevice()
+    await unit.start()
+    transport = GreeUdpTransport(unit.host, unit.port, max_retries=1, timeout=0.3)
+    try:
+        device = GreeDevice(name="Study", mac_addr=unit.mac)
+        await device.bind_with_transport(
+            local_controller_mac=unit.mac, local_transport=transport
+        )
+        unit.reset_record()
+        await device.fetch_device_status()
+        device.set_feature_quiet(True)
+        await device.push_device_status()
+    finally:
+        await transport.disconnect()
+        unit.close()
+
+    asked = {col for pack in unit.packs for col in pack.get("cols", [])}
+    assert {"Quiet", "Blo", "SvSt"} <= asked
+    assert not asked & set(PANEL_COLUMNS)
+    assert unit.values["Quiet"] == 2
+    assert device.energy_saving_limit(OperationMode.cool) is None
 
 
 async def test_a_vrf_indoor_unit_keeps_the_normal_mode_numbers() -> None:

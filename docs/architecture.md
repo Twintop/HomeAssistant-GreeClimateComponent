@@ -120,10 +120,10 @@ State lives in `DeviceState`, one per device.
 
 A device polls and writes only the props that its configured features and climate options need.
 
-- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the props of the features in `ATTR_FEATURES_TO_PROP_MAP` that the user did not turn on. `Dwet` belongs to Humidity Control, together with `Dmod`. A prop that two features share, such as `Lig`, is kept when either one is on.
+- The capability list comes from `device_capabilities()` in `platform_helpers.py`. It is every `GreeProp`, minus the props of the features in `ATTR_FEATURES_TO_PROP_MAP` that the user did not turn on. `Dwet` belongs to Humidity Control, together with `Dmod`. The zone controller columns belong to their feature too: `Dry` to X-Fan, and `EnSvSt` and the limits to Energy Saving. A prop that two features share, such as `Lig`, is kept when either one is on.
 - The climate options leave out more props, but only when the option is set and empty. An option that is not set keeps its props, because the climate entity then uses its default list.
   - No HVAC modes: there is no climate entity, so `SetTem`, `TemRec`, `Add0.5` and `Add0.1` are left out. `Mod` is left out too, unless a feature that reads the mode is on: Sleep, Smart Heat 8°C, Energy Saving and Humidity Control check the mode before they turn on, Auxiliary Heat is only available in some modes, and Auto X-Fan acts in Cool. `StTem` and `StFahFlg` stay, because a zone uses them.
-  - No fan modes: `WdSpd`, `Quiet` and `Tur` are left out. Without Quiet or Turbo in the list, `Quiet` or `Tur` is left out. A zone controller has turbo as a fan speed, so `WdSpd` stays while the list has any mode.
+  - No fan modes: `WdSpd`, `Quiet`, `Quier` and `Tur` are left out. Without Quiet or Turbo in the list, `Quiet` and `Quier` or `Tur` is left out. A zone controller has turbo as a fan speed, so `WdSpd` stays while the list has any mode.
   - No vertical swing modes: `SwUpDn`. No horizontal swing modes: `SwingLfRig`.
   - Half degrees off: `Add0.5` and `Add0.1`. `TemRec` stays, because it is also the bit for whole degrees Fahrenheit. When the option is not set, both columns stay, because a zone then uses half degrees. The options form shows the field on `detects_half_degrees`, which ignores the capabilities.
 - Some props are never left out: `Pow`, which the zone feature maps to, and every prop in `ATTR_SENSORS_TO_PROP_MAP`, such as `CompressorFqy`. The temperature units are in no feature and no option, so they stay too.

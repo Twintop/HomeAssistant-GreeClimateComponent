@@ -137,9 +137,7 @@ SWITCH_TYPES: list[GreeSwitchDescription] = [
     GreeSwitchDescription(
         key=GATTR_FEAT_ENERGY_SAVING,
         translation_key=GATTR_FEAT_ENERGY_SAVING,
-        additional_available_func=(
-            lambda device: device.operation_mode is OperationMode.cool
-        ),
+        additional_available_func=lambda device: device.energy_saving_available,
         value_func=lambda device, _: device.feature_energy_saving,
         set_func=lambda device, _, value: device.set_feature_energy_saving(value),
     ),

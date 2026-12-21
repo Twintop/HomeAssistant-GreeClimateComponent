@@ -744,6 +744,12 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                 translation_domain=DOMAIN, translation_key="entity_unavailable"
             )
 
+        # A zone controller does not take Auto while its Energy Saving is on
+        if hvac_mode == HVACMode.AUTO and not self.device.auto_available:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="auto_energy_saving"
+            )
+
         try:
             if hvac_mode == HVACMode.OFF:
                 if temperature is not None:
