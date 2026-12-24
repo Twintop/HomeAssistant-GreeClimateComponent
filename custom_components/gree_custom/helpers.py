@@ -29,11 +29,13 @@ except ImportError:  # Home Assistant 2026.11 has no Undefined yet
 from .aiogree.api import (
     ZONE_CONTROLLER_TYPES,
     GreeDiscoveredDevice,
+    TemperatureUnits,
     gree_discover_devices,
 )
 from .aiogree.cloud_api import GreeCloudApi, GreeRegion
 from .aiogree.device import GreeDevice
 from .aiogree.errors import GreeCloudLoginError
+from .aiogree.features.temperature import TemperatureUnit
 from .aiogree.transport import GreeBaseTransport
 from .aiogree.transport_mqtt import GreeMqttTransport
 from .aiogree.transport_udp import GreeUdpTransport
@@ -647,3 +649,8 @@ def reconcile_vrf_controllers(
             device_registry.async_update_device(
                 sub_device.id, via_device_id=controller_id
             )
+
+
+def temperature_unit(device: GreeDevice) -> TemperatureUnits:
+    """Return the unit of temperature of a device, Celsius for one without a choice."""
+    return device.features.value(TemperatureUnit) or TemperatureUnits.C
