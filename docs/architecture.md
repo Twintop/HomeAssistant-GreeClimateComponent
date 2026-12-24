@@ -49,7 +49,8 @@ Discovery runs before any device object exists, and it has its own path.
 - `gree_discover_devices_local()` sends a `scan` broadcast and reads whatever
   answers inside the listen window. The window is a plain sleep, so it always
   takes the full timeout.
-- `gree_discover_device_local()` scans one host.
+- `gree_discover_device_local()` scans one host. A host that does not answer
+  gives an empty list and a debug message, not an error.
 - A host that answers with `subCnt` above zero is a VRF gateway. It is bound,
   asked for its sub-device list, and then left out of the result itself. Only
   the units behind it are returned. The list request has three forms, see

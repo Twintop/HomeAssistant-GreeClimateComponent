@@ -1716,7 +1716,13 @@ async def gree_discover_device_local(
             transport,
             # A local scan has no MAC yet; UDP ignores it anyway.
             mac_device=None,
+            quiet=True,
         )
+    except GreeConnectionError as err:
+        # Silence is an expected result of a scan. A unit that is set up over
+        # the cloud, for example, may not answer on the local network.
+        _LOGGER.debug("No answer to the targeted scan: %s", err)
+        return discovered_devices
     except Exception:
         _LOGGER.exception("Fail in targeted scan")
         return discovered_devices
