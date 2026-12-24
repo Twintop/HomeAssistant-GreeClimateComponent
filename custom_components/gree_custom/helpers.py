@@ -1,6 +1,7 @@
 """Helpers for the Gree integration."""
 
 from collections.abc import Iterable, Mapping
+import copy
 from ipaddress import IPv4Address, IPv4Network, ip_address, ip_network
 import logging
 from typing import Any, NamedTuple
@@ -237,7 +238,9 @@ async def try_find_new_ip(
 
     # Update config entry to save the new IP
     try:
-        new_data = config_entry.data
+        # A copy: async_update_entry saves only when the new data differs from
+        # the stored data, and a change in place makes them the same object.
+        new_data = copy.deepcopy(dict(config_entry.data))
         new_data[CONF_DEVICES][device.mac_address][CONF_DEVICE_CONNECTION][
             CONF_DEVICE_CONNECTION_LOCAL
         ][CONF_HOST] = device.transport.ip_addr
