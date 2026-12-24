@@ -38,6 +38,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 from .aiogree.api import FanSpeed, HorizontalSwingMode, OperationMode, VerticalSwingMode
 from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
 from .aiogree.errors import GreeError, GreeTurboUnavailable
+from .aiogree.features.comfort import EnergySaving
 from .aiogree.features.fan import Fan, Quiet, Turbo
 from .aiogree.features.mode import Mode
 from .aiogree.features.on_off import Light, XFan
@@ -748,6 +749,17 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
         if not self.available:
             raise HomeAssistantError(
                 translation_domain=DOMAIN, translation_key="entity_unavailable"
+            )
+
+        # A zone controller does not take Auto while its energy saving is on
+        energy_saving = self.device.features.used(EnergySaving)
+        if (
+            hvac_mode == HVACMode.AUTO
+            and energy_saving is not None
+            and energy_saving.refuses_auto
+        ):
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="auto_energy_saving"
             )
 
         try:
