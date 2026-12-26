@@ -173,6 +173,8 @@ The core keeps the Quiet fallback in its push code. It tells `Quiet` with `use_f
 
 A user write is `set()` of a feature. It writes its own columns, and then `FeatureSet.tell_others()` calls `on_user_write(source)` on every other feature, in the order of the kind list. The source already has its new value, so a rule reads `source.value`. A rule writes only the own columns of its feature, through `write()`, which tells nobody. So only a user write is passed on. A rule turns its feature off with `turn_off_for()`, which logs what caused it. `FeatureSet.tell_others()` also refuses a second round while one runs.
 
+A feature can also keep the unit out of a mode. It names the mode in `refused_modes`, and `Mode.check()` raises `GreeModeUnavailable` for it, before anything is written. The only one today is the energy saving of a zone controller, which refuses Auto while it is on.
+
 A push sends the mode and the temperature first, and power and the beeper last. The other values go in the order they were written. The order matters, because a unit may handle a command column by column. So at the end `set()` moves its own columns behind the ones of the features it turned off, with `DeviceState.send_last()`. Quiet is the one exception. `test_kind_pins.py` pins it.
 
 | User write | Rules, in order, then its own columns |

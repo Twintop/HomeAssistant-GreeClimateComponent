@@ -37,8 +37,7 @@ from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .aiogree.api import FanSpeed, HorizontalSwingMode, OperationMode, VerticalSwingMode
 from .aiogree.const import MAX_TEMP_C, MAX_TEMP_F, MIN_TEMP_C, MIN_TEMP_F
-from .aiogree.errors import GreeError, GreeTurboUnavailable
-from .aiogree.features.comfort import EnergySaving
+from .aiogree.errors import GreeError, GreeModeUnavailable, GreeTurboUnavailable
 from .aiogree.features.fan import Fan, Quiet, Turbo
 from .aiogree.features.mode import Mode
 from .aiogree.features.on_off import Light, XFan
@@ -751,17 +750,6 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                 translation_domain=DOMAIN, translation_key="entity_unavailable"
             )
 
-        # A zone controller does not take Auto while its energy saving is on
-        energy_saving = self.device.features.used(EnergySaving)
-        if (
-            hvac_mode == HVACMode.AUTO
-            and energy_saving is not None
-            and energy_saving.refuses_auto
-        ):
-            raise ServiceValidationError(
-                translation_domain=DOMAIN, translation_key="auto_energy_saving"
-            )
-
         try:
             if hvac_mode == HVACMode.OFF:
                 if temperature is not None:
@@ -771,6 +759,10 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
                 # await self._device.update_device_status()
             else:
                 new_mode = HVAC_MODES_HA_TO_GREE[hvac_mode]
+                # First, so a mode the unit does not take now reads and sends
+                # nothing. The setpoint memory reads every unit.
+                self._check_mode(new_mode)
+
                 memory = await self._async_setpoint_memory_for(new_mode)
 
                 self.device.features.set(Mode, new_mode)
@@ -799,6 +791,12 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             self.coordinator.async_update_listeners()
 
             await self.coordinator.async_request_refresh()
+        except GreeModeUnavailable as err:
+            # Only a zone controller refuses a mode: Auto while its energy
+            # saving is on
+            raise ServiceValidationError(
+                translation_domain=DOMAIN, translation_key="auto_energy_saving"
+            ) from err
         except Exception as err:
             _LOGGER.exception("Error in '%s'", "async_set_hvac_mode")
             raise HomeAssistantError(
@@ -806,6 +804,12 @@ class GreeClimate(GreeEntity, ClimateEntity, RestoreEntity):  # pyright: ignore[
             ) from err
 
         self.async_write_ha_state()
+
+    def _check_mode(self, mode: OperationMode) -> None:
+        """Raise GreeModeUnavailable when the unit does not take this mode now."""
+        feature = self.device.features.used(Mode)
+        if feature is not None:
+            feature.check(mode)
 
     async def _async_setpoint_memory_for(
         self, new_mode: OperationMode

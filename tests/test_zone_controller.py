@@ -23,7 +23,11 @@ from aiogree.api import (
     TemperatureUnits,
 )
 from aiogree.device import GreeDevice
-from aiogree.errors import GreeEnergySavingUnavailable, GreeTurboUnavailable
+from aiogree.errors import (
+    GreeEnergySavingUnavailable,
+    GreeModeUnavailable,
+    GreeTurboUnavailable,
+)
 from aiogree.features.comfort import EnergySaving, ZoneEnergySaving
 from aiogree.features.fan import Fan, Quiet, Turbo
 from aiogree.features.mode import Mode, in_its_modes
@@ -665,12 +669,29 @@ async def test_energy_saving_stays_on_through_a_mode_change(
 async def test_auto_is_refused_while_energy_saving_is_on(
     controller: FakeZoneController, ac_unit: GreeDevice
 ) -> None:
-    """The controller does not take Auto then, so the climate entity refuses it."""
-    await set_ac_unit(controller, ac_unit, Mod=1)
-    assert not ac_unit.features[EnergySaving].refuses_auto
+    """The controller does not take Auto then, and would still move the zone targets."""
+    await set_ac_unit(controller, ac_unit, Mod=1, EnSvSt=1)
+    assert ac_unit.features.refused_modes == {OperationMode.auto}
 
-    await set_ac_unit(controller, ac_unit, EnSvSt=1)
-    assert ac_unit.features[EnergySaving].refuses_auto
+    with pytest.raises(GreeModeUnavailable):
+        ac_unit.features[Mode].set(OperationMode.auto)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == []
+    assert ac_unit.features[EnergySaving].value is True
+
+
+async def test_auto_is_taken_while_energy_saving_is_off(
+    controller: FakeZoneController, ac_unit: GreeDevice
+) -> None:
+    """Only energy saving keeps the controller out of Auto."""
+    await set_ac_unit(controller, ac_unit, Mod=1)
+    assert not ac_unit.features.refused_modes
+
+    ac_unit.features[Mode].set(OperationMode.auto)
+    await ac_unit.push_device_status()
+
+    assert commands(controller) == [{"Mod": 5}]
 
 
 async def test_a_fan_speed_keeps_energy_saving_on(

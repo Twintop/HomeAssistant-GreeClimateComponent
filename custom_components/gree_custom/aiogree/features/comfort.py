@@ -163,11 +163,6 @@ class EnergySaving(FanAndTargetOverride):
     # Typed, because the one of a zone controller has more modes
     modes: ClassVar[tuple[OperationMode, ...] | None] = (OperationMode.cool,)
 
-    @property
-    def refuses_auto(self) -> bool:
-        """Return True while the unit does not take Auto because of energy saving."""
-        return False
-
     @override
     def check(self, value: bool) -> None:
         """Refuse energy saving outside Cool. Turning it off is always allowed."""
@@ -235,13 +230,13 @@ class ZoneEnergySaving(EnergySaving):
 
     @property
     @override
-    def refuses_auto(self) -> bool:
+    def refused_modes(self) -> tuple[OperationMode, ...]:
         """The controller does not take Auto while energy saving is on.
 
         A write of Auto still sets every zone target to the one of Auto, so
-        the caller must not send it.
+        it must not be sent.
         """
-        return bool(self.value)
+        return (OperationMode.auto,) if self.value else ()
 
     @override
     def check(self, value: bool) -> None:
@@ -253,7 +248,10 @@ class ZoneEnergySaving(EnergySaving):
 
     @override
     def on_user_write(self, source: Feature[Any]) -> None:
-        """Stay on for another mode or a fan speed. The other rules are kept."""
+        """Stay on for another mode or a fan speed. The other rules are kept.
+
+        Auto never gets here: Mode refuses it while this is on.
+        """
         if not isinstance(source, (Mode, Fan)):
             super().on_user_write(source)
 
